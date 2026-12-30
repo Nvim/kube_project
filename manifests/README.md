@@ -1,57 +1,37 @@
 # Kubernetes manifests
 
-Manifests for the todolist application (Phase 1). `kubectl` does not recurse
-into sub-directories, so apply each directory explicitly.
+`kubectl` does not recurse into subdirectories, so apply each directory explicitly.
 
-```
-manifests/
-├── namespaces.yaml   # todolist, db
-├── backend/          # Deployment, Service, ConfigMap, ServiceAccount, Role, RoleBinding
-├── frontend/         # Deployment, Service, ConfigMap
-└── database/         # PostgreSQL Deployment, Service, PVC
-```
+## Deploy
 
-## Secrets
-
-Secret values are **not** stored in Git: base64 in a `Secret` manifest is only
-an encoding, not protection. The Secrets are created out-of-band from
-git-ignored `.env` files (the `.env` rule of the repository `.gitignore`).
-Only the `*.env.example` templates are committed. SOPS will be introduced
-later to encrypt the values in Git.
+Install the tools with `mise install`. Load the images as described in the main README.
 
 ```bash
-cp manifests/backend/.env.example manifests/backend/.env
-cp manifests/database/.env.example manifests/database/.env
-# Edit both files and set the passwords.
-# DB_USER / DB_PASSWORD (backend) must match POSTGRES_USER / POSTGRES_PASSWORD (database).
-```
-
-## Deployment order
-
-```bash
-# 1. Namespaces
 kubectl apply -f manifests/namespaces.yaml
 
-# 2. Secrets, out of band (idempotent: can be re-run to update a Secret)
-kubectl create secret generic backend-secret -n todolist \
-  --from-env-file=manifests/backend/.env --dry-run=client -o yaml | kubectl apply -f -
-kubectl create secret generic postgres-secret -n db \
-  --from-env-file=manifests/database/.env --dry-run=client -o yaml | kubectl apply -f -
+sops -d manifests/backend/backend-secret.env \
+  | kubectl create secret generic backend-secret -n todolist --from-env-file=/dev/stdin --dry-run=client -o yaml \
+  | kubectl apply -f -
+sops -d manifests/database/postgres-secret.env \
+  | kubectl create secret generic postgres-secret -n db --from-env-file=/dev/stdin --dry-run=client -o yaml \
+  | kubectl apply -f -
 
-# 3. Application and database
 kubectl apply -f manifests/backend -f manifests/frontend -f manifests/database
 ```
 
-The `exam-kubernetes-backend:latest` and `exam-kubernetes-frontend:latest`
-images are loaded into minikube with `minikube image load` (see the main
-README), so their Deployments use `imagePullPolicy: IfNotPresent`.
+## Initialize the database
 
-## Database initialization
-
-Once the `postgres` pod in the `db` namespace is running, create the `items`
-table from the backend pod (it already has the `DB_*` variables):
+Wait for the postgres pod in namespace `db` to be ready.
 
 ```bash
 kubectl cp resources/init_db.py <pod-backend>:/tmp/init_db.py -n todolist
 kubectl exec -it <pod-backend> -n todolist -- python3 /tmp/init_db.py
 ```
+
+## Secrets
+
+Secret values are encrypted with SOPS. Decryption uses the age key at `~/.config/sops/age/keys.txt`, which is not in the repository.
+
+Edit values with `sops manifests/backend/backend-secret.env`. Do not decrypt in place.
+
+`DB_USER` and `DB_PASSWORD` must match `POSTGRES_USER` and `POSTGRES_PASSWORD` in `postgres-secret.env`.
