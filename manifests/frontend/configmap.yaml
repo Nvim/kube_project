@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+  namespace: todolist
+  labels:
+    app: frontend
+data:
+  VITE_API_BASE_URL: ""
+  BACKEND_URL: "http://backend:8000"
