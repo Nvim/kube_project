@@ -54,3 +54,22 @@ Secret values are encrypted with SOPS. Decryption uses the age key at `~/.config
 Edit values with `sops manifests/backend/backend-secret.env`. Do not decrypt in place.
 
 `DB_USER` and `DB_PASSWORD` must match `POSTGRES_USER` and `POSTGRES_PASSWORD` in `postgres-secret.env`.
+
+## Technical choices
+
+- Raw Kubernetes manifests; no Terraform or OpenTofu; no Helm chart for the application.
+- Minikube with podman driver; images loaded with `minikube image load`; `imagePullPolicy: IfNotPresent`.
+- PostgreSQL 18 instead of CockroachDB.
+- Single PostgreSQL replica; PVC `postgres-pvc` 5Gi.
+- Database `tpkubernetes`, user `postgres`, generated 24-character password.
+- ConfigMap values `APP_NAME=tp-kubernetes-backend` and `APP_VERSION=1.0.0`.
+- Backend and frontend Deployments use `dnsConfig` option `ndots: 2`.
+- ServiceAccount `backend` on backend Deployment only; frontend uses default ServiceAccount.
+- SOPS with age instead of Sealed Secrets.
+- Post-quantum hybrid age key at `~/.config/sops/age/keys.txt`; `.sops.yaml` rule for `manifests/.*\.env$`.
+- Encrypted dotenv secret files `manifests/backend/backend-secret.env` and `manifests/database/postgres-secret.env`; no pre-commit hook.
+- Secret deployment with `sops -d` piped to `kubectl create secret --from-env-file=/dev/stdin --dry-run=client -o yaml | kubectl apply -f -`.
+- kube-prometheus-stack 96.14.1, release `prometheus`, chart default values.
+- Default chart selectors kept; `release: prometheus` label added to ServiceMonitor `backend` and PrometheusRule `backend-alerts` in `todolist`.
+- ServiceMonitor scrape interval 30s.
+- Grafana dashboard provisioned from ConfigMap `grafana-dashboard-exam-backend` with label `grafana_dashboard: "1"` instead of manual import.
