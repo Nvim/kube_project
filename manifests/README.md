@@ -19,6 +19,25 @@ sops -d manifests/database/postgres-secret.env \
 kubectl apply -f manifests/backend -f manifests/frontend -f manifests/database
 ```
 
+## Monitoring
+
+Install the chart, then apply the ServiceMonitor, alert rules and dashboard ConfigMap.
+
+```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install prometheus prometheus-community/kube-prometheus-stack \
+  --namespace monitoring --version 96.14.1 --wait
+kubectl apply -f manifests/monitoring
+```
+
+Grafana loads the dashboard from `manifests/monitoring/grafana-dashboard.yaml`. Port-forward both UIs and read the Grafana admin password.
+
+```bash
+kubectl port-forward -n monitoring svc/prometheus-grafana 3000:80
+kubectl port-forward -n monitoring svc/prometheus-kube-prometheus-prometheus 9090
+kubectl get secret prometheus-grafana -n monitoring -o jsonpath='{.data.admin-password}' | base64 -d; echo
+```
+
 ## Initialize the database
 
 Wait for the postgres pod in namespace `db` to be ready.
