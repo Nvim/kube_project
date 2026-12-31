@@ -47,6 +47,83 @@ kubectl cp resources/init_db.py <pod-backend>:/tmp/init_db.py -n todolist
 kubectl exec -it <pod-backend> -n todolist -- python3 /tmp/init_db.py
 ```
 
+## Vault
+
+Install Vault in dev mode and port-forward it.
+
+```bash
+helm repo add hashicorp https://helm.releases.hashicorp.com
+helm install vault hashicorp/vault --namespace vault --create-namespace \
+  --set server.dev.enabled=true --wait
+kubectl port-forward -n vault svc/vault 8200
+export VAULT_ADDR=http://127.0.0.1:8200
+vault login root
+```
+
+Enable the database secrets engine and configure the PostgreSQL connection with the existing credentials. Automatic rotation is disabled.
+
+```bash
+vault secrets enable database
+DB_PASSWORD=$(kubectl get secret postgres-secret -n db -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
+vault write database/config/postgresql \
+  plugin_name=postgresql-database-plugin \
+  allowed_roles=ro \
+  connection_url="postgresql://{{username}}:{{password}}@postgres.db.svc.cluster.local:5432/tpkubernetes" \
+  username=postgres \
+  password="$DB_PASSWORD" \
+  disable_automated_rotation=true
+```
+
+Create the `ro` role.
+
+```bash
+creation=$(cat <<'SQL'
+CREATE ROLE "{{name}}" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';
+GRANT CONNECT ON DATABASE tpkubernetes TO "{{name}}";
+GRANT USAGE ON SCHEMA public TO "{{name}}";
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO "{{name}}";
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+GRANT SELECT ON TABLES TO "{{name}}";
+SQL
+)
+revocation=$(cat <<'SQL'
+REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM "{{name}}";
+REVOKE USAGE ON SCHEMA public FROM "{{name}}";
+REVOKE CONNECT ON DATABASE tpkubernetes FROM "{{name}}";
+DROP ROLE IF EXISTS "{{name}}";
+SQL
+)
+vault write database/roles/ro \
+  db_name=postgresql \
+  default_ttl=1h max_ttl=24h \
+  creation_statements="$creation" \
+  revocation_statements="$revocation" \
+  rollback_statements='DROP ROLE IF EXISTS "{{name}}";'
+vault read database/creds/ro
+```
+
+Enable Kubernetes authentication for the backend ServiceAccount.
+
+```bash
+vault auth enable kubernetes
+kubectl exec -n vault vault-0 -- cat /var/run/secrets/kubernetes.io/serviceaccount/ca.crt > /tmp/vault-ca.crt
+vault write auth/kubernetes/config \
+  kubernetes_host=https://kubernetes.default.svc:443 \
+  kubernetes_ca_cert=@/tmp/vault-ca.crt
+vault policy write ro - <<'EOF'
+path "database/creds/ro" {
+  capabilities = ["read"]
+}
+EOF
+vault write auth/kubernetes/role/backend \
+  bound_service_account_names=backend \
+  bound_service_account_namespaces=todolist \
+  token_policies=ro \
+  token_ttl=1h token_max_ttl=24h
+```
+
+Vault dev mode stores configuration in memory. Rerun these commands after the `vault-0` pod restarts.
+
 ## Secrets
 
 Secret values are encrypted with SOPS. Decryption uses the age key at `~/.config/sops/age/keys.txt`, which is not in the repository.
@@ -73,3 +150,7 @@ Edit values with `sops manifests/backend/backend-secret.env`. Do not decrypt in 
 - Default chart selectors kept; `release: prometheus` label added to ServiceMonitor `backend` and PrometheusRule `backend-alerts` in `todolist`.
 - ServiceMonitor scrape interval 30s.
 - Grafana dashboard provisioned from ConfigMap `grafana-dashboard-exam-backend` with label `grafana_dashboard: "1"` instead of manual import.
+- Vault chart 0.35.0, release `vault` in namespace `vault`, dev mode, chart default values.
+- Vault database connection `postgresql`; role `ro` default TTL 1h and max TTL 24h.
+- Vault Kubernetes auth role `backend` bound to ServiceAccount `backend` in `todolist`; policy `ro` reads `database/creds/ro`; token TTL 1h and max TTL 24h.
+- Vault CLI installed with mise.
