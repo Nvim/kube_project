@@ -124,6 +124,39 @@ vault write auth/kubernetes/role/backend \
 
 Vault dev mode stores configuration in memory. Rerun these commands after the `vault-0` pod restarts.
 
+## Ingress
+
+Install cert-manager and enable the minikube ingress addon.
+
+```bash
+helm repo add jetstack https://charts.jetstack.io
+helm install cert-manager jetstack/cert-manager --namespace cert-manager \
+  --create-namespace --version 1.22.0 --set crds.enabled=true --wait
+
+minikube addons enable ingress
+kubectl patch configmap ingress-nginx-controller -n ingress-nginx \
+  --type merge -p '{"data":{"worker-processes":"1"}}'
+kubectl rollout restart deployment ingress-nginx-controller -n ingress-nginx
+kubectl rollout status deployment ingress-nginx-controller -n ingress-nginx
+kubectl patch svc ingress-nginx-controller -n ingress-nginx \
+  --type merge -p '{"spec":{"type":"LoadBalancer"}}'
+```
+
+Apply the Issuer, Certificate and Ingress.
+
+```bash
+kubectl apply -f manifests/ingress
+```
+
+Run the tunnel in a separate terminal and map `app.localhost` to the minikube IP.
+
+```bash
+sudo env PATH="$PATH" HOME="$HOME" minikube tunnel
+echo "$(minikube ip) app.localhost" | sudo tee -a /etc/hosts
+```
+
+Open `https://app.localhost`. `/` routes to the frontend and `/api` routes to the backend.
+
 ## Secrets
 
 Secret values are encrypted with SOPS. Decryption uses the age key at `~/.config/sops/age/keys.txt`, which is not in the repository.
@@ -154,3 +187,8 @@ Edit values with `sops manifests/backend/backend-secret.env`. Do not decrypt in 
 - Vault database connection `postgresql`; role `ro` default TTL 1h and max TTL 24h.
 - Vault Kubernetes auth role `backend` bound to ServiceAccount `backend` in `todolist`; policy `ro` reads `database/creds/ro`; token TTL 1h and max TTL 24h.
 - Vault CLI installed with mise.
+- cert-manager chart 1.22.0 with CRDs and chart default values.
+- Ingress controller from `minikube addons enable ingress`, `worker-processes: "1"`, Service type LoadBalancer with minikube tunnel.
+- Issuer `selfsigned-issuer` in `todolist`; Certificate `app-localhost-tls`; Ingress `app-ingress`.
+- `app.localhost` mapped to the minikube IP in `/etc/hosts`.
+- Self-signed Issuer only; Vault PKI bonus not used.
