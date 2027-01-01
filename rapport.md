@@ -97,34 +97,18 @@ Vault fonctionne en mode dev et garde sa configuration en mémoire. Un redémarr
 
 ## Captures d’écran
 
-### Logs du backend
-
 ![Logs du backend filtrés dans OpenSearch Dashboards](img/opensearch_backend.png)
-
-### Logs du frontend
 
 ![Logs du frontend filtrés dans OpenSearch Dashboards](img/opensearch_frontend.png)
 
-### Dashboard Grafana
-
 ![Dashboard Grafana avec les métriques du backend](img/grafana_dashboard.png)
-
-### Métriques du backend dans Prometheus
 
 ![Métriques du backend dans Prometheus](img/prometheus_metrics.png)
 
-### Application en HTTPS
-
 ![Application accessible sur https://app.localhost](img/app_https.png)
-
-### Credentials dynamiques dans Vault
 
 ![Credentials dynamiques générés par Vault](img/vault_dynamic_credentials.png)
 
-### Moteurs Database et Kubernetes dans Vault
-
 ![Moteurs Database et Kubernetes configurés dans Vault](img/vault_secret_engines.png)
-
-### Test PostgreSQL en lecture seule
 
 ![Connexion alpine/psql et refus d’une suppression](img/psql_readonly.png)
