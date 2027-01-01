@@ -164,6 +164,48 @@ sudo env PATH="$PATH" HOME="$HOME" kubectl port-forward -n ingress-nginx \
 
 Open `https://app.localhost`. `/` routes to the frontend and `/api` routes to the backend.
 
+## Logging
+
+Add the OpenSearch and Fluent Bit Helm repositories.
+
+```bash
+helm repo add opensearch https://opensearch-project.github.io/helm-charts/
+helm repo add fluent https://fluent.github.io/helm-charts/
+helm repo update
+```
+
+Install OpenSearch and OpenSearch Dashboards in namespace `logging`. Single-node mode is enabled because the OpenSearch bootstrap check requires `vm.max_map_count` to be at least `262144` and minikube has `65530`.
+
+```bash
+helm install opensearch opensearch/opensearch --namespace logging --create-namespace \
+  -f resources/values-opensearch.yaml --version 3.11.0 --set singleNode=true
+helm install opensearch-dashboards opensearch/opensearch-dashboards --namespace logging \
+  -f resources/values-opensearch-dashboards.yaml --version 3.10.0
+```
+
+Create the custom parsers ConfigMap and install Fluent Bit.
+
+```bash
+kubectl apply -f manifests/logging/fluent-bit-custom-parsers.yaml
+helm install fluent-bit fluent/fluent-bit --namespace logging \
+  -f manifests/logging/values-fluentbit.yaml --version 0.59.1
+```
+
+Wait for OpenSearch to be ready. OpenSearch takes a few minutes and installs two plugins on every start.
+
+```bash
+kubectl wait -n logging --for=condition=Ready pod/opensearch-cluster-master-0 --timeout=10m
+kubectl get pods -n logging
+```
+
+Port-forward OpenSearch Dashboards.
+
+```bash
+kubectl -n logging port-forward svc/opensearch-dashboards 5601:5601
+```
+
+Open `http://localhost:5601`, go to "Dashboards Management", then "Index patterns", and create the index pattern `todolist*` with time field `@timestamp`. In "Discover", filter logs with `kubernetes.namespace_name: todolist` and `kubernetes.pod_name: backend-*` or `kubernetes.pod_name: frontend-*`.
+
 ## Secrets
 
 Secret values are encrypted with SOPS. Decryption uses the age key at `~/.config/sops/age/keys.txt`, which is not in the repository.
@@ -199,3 +241,8 @@ Edit values with `sops manifests/backend/backend-secret.env`. Do not decrypt in 
 - Issuer `selfsigned-issuer` in `todolist`; Certificate `app-localhost-tls`; Ingress `app-ingress`.
 - `app.localhost` mapped to the minikube IP in `/etc/hosts`, with loopback ports 80 and 443 forwarded to the ingress controller for browsers.
 - Self-signed Issuer only; Vault PKI bonus not used.
+- OpenSearch chart 3.11.0, release `opensearch`, `resources/values-opensearch.yaml` with `singleNode=true` to skip the bootstrap check.
+- OpenSearch Dashboards chart 3.10.0, release `opensearch-dashboards`, `resources/values-opensearch-dashboards.yaml`.
+- Fluent Bit chart 0.59.1, release `fluent-bit`, DaemonSet, values in `manifests/logging/values-fluentbit.yaml`.
+- Custom parsers ConfigMap `fluent-bit-custom-parsers`; CRI log decoding enabled in the tail input; `uvicorn_access` regex adjusted for the actual backend log format.
+- Index pattern `todolist*` with time field `@timestamp`.
