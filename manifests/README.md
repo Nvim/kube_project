@@ -155,6 +155,13 @@ sudo env PATH="$PATH" HOME="$HOME" minikube tunnel
 echo "$(minikube ip) app.localhost" | sudo tee -a /etc/hosts
 ```
 
+Browsers resolve `.localhost` names to loopback and ignore `/etc/hosts`. Forward loopback ports 80 and 443 to the ingress controller in another terminal.
+
+```bash
+sudo env PATH="$PATH" HOME="$HOME" kubectl port-forward -n ingress-nginx \
+  --address 127.0.0.1 svc/ingress-nginx-controller 443:443 80:80
+```
+
 Open `https://app.localhost`. `/` routes to the frontend and `/api` routes to the backend.
 
 ## Secrets
@@ -190,5 +197,5 @@ Edit values with `sops manifests/backend/backend-secret.env`. Do not decrypt in 
 - cert-manager chart 1.22.0 with CRDs and chart default values.
 - Ingress controller from `minikube addons enable ingress`, `worker-processes: "1"`, Service type LoadBalancer with minikube tunnel.
 - Issuer `selfsigned-issuer` in `todolist`; Certificate `app-localhost-tls`; Ingress `app-ingress`.
-- `app.localhost` mapped to the minikube IP in `/etc/hosts`.
+- `app.localhost` mapped to the minikube IP in `/etc/hosts`, with loopback ports 80 and 443 forwarded to the ingress controller for browsers.
 - Self-signed Issuer only; Vault PKI bonus not used.
