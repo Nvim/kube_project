@@ -4,7 +4,11 @@
 
 ## Deploy
 
-Install the tools with `mise install`. Load the images as described in the main README.
+Install the tools with `mise install`. Put the age private key at `~/.config/sops/age/keys.txt` so SOPS can decrypt the secrets.
+
+Build the images with Podman and load them into Minikube (subject phase 0).
+
+Create the namespaces and secrets, then apply the application manifests.
 
 ```bash
 kubectl apply -f manifests/namespaces.yaml
@@ -25,37 +29,58 @@ Install the chart, then apply the ServiceMonitor, alert rules and dashboard Conf
 
 ```bash
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo update
 helm install prometheus prometheus-community/kube-prometheus-stack \
-  --namespace monitoring --version 96.14.1 --wait
+  --namespace monitoring --create-namespace --version 96.14.1 --wait
 kubectl apply -f manifests/monitoring
 ```
 
-Grafana loads the dashboard from `manifests/monitoring/grafana-dashboard.yaml`. Port-forward both UIs and read the Grafana admin password.
+Grafana loads the dashboard from `manifests/monitoring/grafana-dashboard.yaml`. Run each port-forward in a separate terminal and read the Grafana admin password.
 
 ```bash
 kubectl port-forward -n monitoring svc/prometheus-grafana 3000:80
+```
+
+```bash
 kubectl port-forward -n monitoring svc/prometheus-kube-prometheus-prometheus 9090
+```
+
+```bash
 kubectl get secret prometheus-grafana -n monitoring -o jsonpath='{.data.admin-password}' | base64 -d; echo
 ```
 
 ## Initialize the database
 
-Wait for the postgres pod in namespace `db` to be ready.
+Wait for PostgreSQL and the backend to be ready, then run the initialization script in the backend pod.
 
 ```bash
-kubectl cp resources/init_db.py <pod-backend>:/tmp/init_db.py -n todolist
-kubectl exec -it <pod-backend> -n todolist -- python3 /tmp/init_db.py
+kubectl rollout status deployment/postgres -n db
+kubectl rollout status deployment/backend -n todolist
+BACKEND_POD=$(kubectl get pod -n todolist -l app=backend -o jsonpath='{.items[0].metadata.name}')
+kubectl cp resources/init_db.py "$BACKEND_POD":/tmp/init_db.py -n todolist
+kubectl exec -it "$BACKEND_POD" -n todolist -- python3 /tmp/init_db.py
 ```
 
 ## Vault
 
-Install Vault in dev mode and port-forward it.
+Install Vault in dev mode.
 
 ```bash
 helm repo add hashicorp https://helm.releases.hashicorp.com
+helm repo update
 helm install vault hashicorp/vault --namespace vault --create-namespace \
-  --set server.dev.enabled=true --wait
+  --version 0.35.0 --set server.dev.enabled=true --wait
+```
+
+Port-forward Vault in a separate terminal.
+
+```bash
 kubectl port-forward -n vault svc/vault 8200
+```
+
+Log in to Vault.
+
+```bash
 export VAULT_ADDR=http://127.0.0.1:8200
 vault login root
 ```
@@ -99,7 +124,6 @@ vault write database/roles/ro \
   creation_statements="$creation" \
   revocation_statements="$revocation" \
   rollback_statements='DROP ROLE IF EXISTS "{{name}}";'
-vault read database/creds/ro
 ```
 
 Enable Kubernetes authentication for the backend ServiceAccount.
@@ -122,6 +146,13 @@ vault write auth/kubernetes/role/backend \
   token_ttl=1h token_max_ttl=24h
 ```
 
+Test the login with the backend ServiceAccount.
+
+```bash
+TOKEN=$(kubectl create token backend -n todolist)
+vault write auth/kubernetes/login role=backend jwt="$TOKEN"
+```
+
 Vault dev mode stores configuration in memory. Rerun these commands after the `vault-0` pod restarts.
 
 ## Ingress
@@ -130,6 +161,7 @@ Install cert-manager and enable the minikube ingress addon.
 
 ```bash
 helm repo add jetstack https://charts.jetstack.io
+helm repo update
 helm install cert-manager jetstack/cert-manager --namespace cert-manager \
   --create-namespace --version 1.22.0 --set crds.enabled=true --wait
 
@@ -146,6 +178,7 @@ Apply the Issuer, Certificate and Ingress.
 
 ```bash
 kubectl apply -f manifests/ingress
+kubectl wait -n todolist --for=condition=Ready certificate/app-localhost-tls --timeout=120s
 ```
 
 Run the tunnel in a separate terminal and map `app.localhost` to the minikube IP.
@@ -191,10 +224,12 @@ helm install fluent-bit fluent/fluent-bit --namespace logging \
   -f manifests/logging/values-fluentbit.yaml --version 0.59.1
 ```
 
-Wait for OpenSearch to be ready. OpenSearch takes a few minutes and installs two plugins on every start.
+Wait for OpenSearch, OpenSearch Dashboards and Fluent Bit to be ready. OpenSearch takes a few minutes and installs two plugins on every start.
 
 ```bash
 kubectl wait -n logging --for=condition=Ready pod/opensearch-cluster-master-0 --timeout=10m
+kubectl rollout status deployment/opensearch-dashboards -n logging --timeout=5m
+kubectl rollout status daemonset/fluent-bit -n logging --timeout=5m
 kubectl get pods -n logging
 ```
 
